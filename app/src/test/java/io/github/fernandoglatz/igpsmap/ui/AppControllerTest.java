@@ -11,6 +11,9 @@ import io.github.fernandoglatz.igpsmap.io.MapsCsv;
 import io.github.fernandoglatz.igpsmap.matching.Confidence;
 import io.github.fernandoglatz.igpsmap.matching.MapJob;
 import io.github.fernandoglatz.igpsmap.matching.PolySource;
+import io.github.fernandoglatz.igpsmap.net.HttpFetcher;
+import io.github.fernandoglatz.igpsmap.net.StubServer;
+import io.github.fernandoglatz.igpsmap.pipeline.DownloadEstimate;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
@@ -95,5 +98,67 @@ class AppControllerTest {
         List<String> labels = AppController.sourceLabels(dir.resolve("IGS630S"));
         assertEquals("IGS630S", labels.get(0));
         assertEquals(List.of(), AppController.sourceLabels(null));
+    }
+
+    @Test
+    void downloadEstimateAsksTheServerOncePerExtract() throws IOException {
+        try (StubServer server = new StubServer()) {
+            server.handle("/brazil-latest.osm.pbf", ex -> {
+                ex.getResponseHeaders().add("Content-Length", "5000");
+                StubServer.send(ex, 200, new byte[0]);
+            });
+            AppPaths paths = AppPaths.detect(dir, "Linux", dir.resolve("home"), Map.of());
+            AppController controller = new AppController(paths, Settings.defaults(paths), null,
+                    new HttpFetcher(java.net.http.HttpClient.newHttpClient(), "test", java.time.Duration.ofSeconds(2)), null);
+            PolySource poly = new PolySource.Remote(URI.create("https://o/x.poly"), "x");
+            MapJob job = new MapJob(new DetectedMap(Path.of("/dev/BR01002601122B83FO00N00E.map"),
+                    MapFileName.parse("BR01002601122B83FO00N00E.map").orElseThrow()), poly,
+                    server.uri("/brazil-latest.osm.pbf"), "brazil", Confidence.HIGH, 1.0, List.of(), List.of(), null);
+
+            assertEquals(new DownloadEstimate(5000, 1, 0, 0), controller.estimateDownload(List.of(job)));
+            assertEquals(new DownloadEstimate(5000, 1, 0, 0), controller.estimateDownload(List.of(job)));
+            assertEquals(1, server.requests.size());
+
+            controller.refreshSources();
+            controller.estimateDownload(List.of(job));
+            assertEquals(2, server.requests.size());
+        }
+    }
+
+    @Test
+    void downloadEstimateRetriesFailedRequests() throws IOException {
+        try (StubServer server = new StubServer()) {
+            server.handle("/x.osm.pbf", ex -> StubServer.send(ex, 503, new byte[0]));
+            AppPaths paths = AppPaths.detect(dir, "Linux", dir.resolve("home"), Map.of());
+            AppController controller = new AppController(paths, Settings.defaults(paths), null,
+                    new HttpFetcher(java.net.http.HttpClient.newHttpClient(), "test", java.time.Duration.ofSeconds(2)), null);
+            PolySource poly = new PolySource.Remote(URI.create("https://o/x.poly"), "x");
+            MapJob job = new MapJob(new DetectedMap(Path.of("/dev/BR01002601122B83FO00N00E.map"),
+                    MapFileName.parse("BR01002601122B83FO00N00E.map").orElseThrow()), poly,
+                    server.uri("/x.osm.pbf"), "x", Confidence.HIGH, 1.0, List.of(), List.of(), null);
+
+            assertEquals(new DownloadEstimate(0, 1, 0, 1), controller.estimateDownload(List.of(job)));
+            controller.estimateDownload(List.of(job));
+            assertEquals(2, server.requests.size());
+        }
+    }
+
+    @Test
+    void clearingStoredDataDeletesOnlyTheChosenKinds() throws IOException {
+        AppController controller = controller();
+        Path index = controller.paths().cache().resolve("geofabrik/index.json");
+        Path pbf = controller.paths().download().resolve("brazil-latest.osm.pbf");
+        Files.createDirectories(index.getParent());
+        Files.createDirectories(pbf.getParent());
+        Files.write(index, new byte[40]);
+        Files.write(pbf, new byte[100]);
+
+        assertEquals(40, controller.storedData().stream()
+                .filter(e -> e.kind() == io.github.fernandoglatz.igpsmap.config.StoredData.Kind.SOURCES)
+                .findFirst().orElseThrow().bytes());
+        assertEquals(40, controller.clearStoredData(
+                java.util.Set.of(io.github.fernandoglatz.igpsmap.config.StoredData.Kind.SOURCES)).bytes());
+        assertEquals(false, Files.exists(index));
+        assertEquals(true, Files.exists(pbf));
     }
 }

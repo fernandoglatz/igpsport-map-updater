@@ -94,6 +94,17 @@ public record Settings(Path outputDir, int threads, int maxHeapGb, Duration cach
         return new Settings(outputDir, threads, maxHeapGb, cacheMaxAge, lastSourceFolder, hdFallback, lastProduct, version);
     }
 
+    public Settings withCacheMaxAge(Duration maxAge) {
+        return new Settings(outputDir, threads, maxHeapGb, maxAge, lastSourceFolder, hdFallback, lastProduct, skippedVersion);
+    }
+
+    /** Preferences back to their defaults; what the app remembers (last folder, product, skipped version) stays. */
+    public Settings resetPreferences(AppPaths paths) {
+        Settings d = defaults(paths);
+        return new Settings(d.outputDir, d.threads, d.maxHeapGb, d.cacheMaxAge, lastSourceFolder, d.hdFallback,
+                lastProduct, skippedVersion);
+    }
+
     private static boolean booleanOr(String value, boolean fallback) {
         if (value == null || !(value.trim().equalsIgnoreCase("true") || value.trim().equalsIgnoreCase("false"))) {
             return fallback;

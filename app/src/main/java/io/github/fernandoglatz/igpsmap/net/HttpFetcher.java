@@ -18,7 +18,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Optional;
 
-/** Small HTTP helper: text GET, HEAD Last-Modified and resumable file downloads. */
+/** Small HTTP helper: text GET, HEAD size and Last-Modified, and resumable file downloads. */
 public final class HttpFetcher {
 
     /** Version comes from the jar manifest (set by the release build); "dev" when run from classes. */
@@ -61,7 +61,12 @@ public final class HttpFetcher {
         return new String(response.body(), StandardCharsets.UTF_8);
     }
 
-    public Optional<Instant> lastModified(URI uri) {
+    /** A file's size in bytes (-1 when unknown) and its Last-Modified time (null when unknown). */
+    public record RemoteFile(long size, Instant lastModified) {
+    }
+
+    /** HEAD request; empty when the server can't be reached or answers with an error. */
+    public Optional<RemoteFile> head(URI uri) {
         try {
             HttpResponse<Void> response = send(
                     request(uri).timeout(HEAD_TIMEOUT.compareTo(timeout) < 0 ? HEAD_TIMEOUT : timeout)
@@ -70,10 +75,23 @@ public final class HttpFetcher {
             if (response.statusCode() / 100 != 2) {
                 return Optional.empty();
             }
-            return response.headers().firstValue("Last-Modified")
-                    .map(v -> ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant());
+            long size = response.headers().firstValueAsLong("Content-Length").orElse(-1);
+            Instant modified = response.headers().firstValue("Last-Modified").map(HttpFetcher::parseDate).orElse(null);
+            return Optional.of(new RemoteFile(size, modified));
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
+        }
+    }
+
+    public Optional<Instant> lastModified(URI uri) {
+        return head(uri).map(RemoteFile::lastModified);
+    }
+
+    private static Instant parseDate(String value) {
+        try {
+            return ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

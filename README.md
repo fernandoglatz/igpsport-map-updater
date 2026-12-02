@@ -65,14 +65,14 @@ The window title shows the version you're running.
 ## How to Use
 
 1. **Connect the device over USB**, or keep a folder with copies of its original `.map` files. The app scans connected devices automatically; use **Choose folder…** for a folder. The folder the maps were found in is shown under the source. Subfolders named `Backup` are skipped, so old copies kept on the device don't show up.
-2. **Review the matches.** Each map appears with its date (from the file name), the polygon and the OpenStreetMap extract (PBF) the app picked, plus a confidence score. **Check all** / **Uncheck all** select every matched map at once:
+2. **Review the matches.** Each map appears with its date (from the file name), its file size (country rows show the total), the polygon and the OpenStreetMap extract (PBF) the app picked, plus a confidence score. **Check all** / **Uncheck all** select every matched map at once:
    - `● 100%` / `● from maps.csv`: a confident match, checked by default.
    - `◐ 88%`: a partial match, unchecked and highlighted. Double-click the row to choose another candidate or type URLs.
    - `◌ bounding box`: no polygon matched; the map is cut as a rectangle around the original's area. It works, but it also contains a bit of the neighbouring regions.
 
    ![Review table with the maps of an iGS630S, grouped by country](misc/app-review.png)
 
-   *The 265 maps of an iGS630S, grouped by country. German states match their Geofabrik extracts; for one map (DE06) no polygon fit, so it falls back to a bounding box and starts unchecked.*
+   *The 265 maps of an iGS630S, grouped by country, with their file sizes (the 16 German maps take 512.7 MB). German states match their Geofabrik extracts; for one map (DE06) no polygon fit, so it falls back to a bounding box and starts unchecked. Generating the 259 checked maps needs 30.81 GB of extracts (bottom right).*
 
    ![Edit dialog listing alternative polygons with their scores](misc/app-edit.png)
 
@@ -92,13 +92,15 @@ The window title shows the version you're running.
 
    Downloads are kept in the app's `originals/` folder, so adding the same region again is instant.
 
-4. **Press Generate.** Downloads, conversion and renaming run one map at a time, with progress, MB/s and a log. **Cancel** stops cleanly.
+4. **Press Generate.** Below the button, the app shows how much it will download for the checked maps: the OpenStreetMap extracts (PBF) not downloaded yet, or older than the server's, each counted once however many maps use it. Hover it for the number of extracts.
+
+   Downloads, conversion and renaming run one map at a time, with progress, MB/s and a log. Above the progress bar, the elapsed time and an estimate of the time left for all maps; the estimate appears once the first map is done, and weights the remaining maps by the size of their original files. The summary lists each map's size before and after. **Cancel** stops cleanly.
 
    **Threads** and **Max memory** default to **Auto**: each map is written with the fast in-memory writer, using 2 threads for extracts up to 350 MB and 1 thread above that, with the memory limit set to 80% of your installed RAM. Pick fixed values to override. **Retry in disk mode if memory runs out** (on by default) reruns a map with the slower disk-based writer when the in-memory one fails. Either way, a warning lists the maps where memory mode failed when the run ends.
 
    ![Generation of the Guyana map: the log shows the writer settings Auto picked](misc/app-run.png)
 
-   *Regenerating Guyana from the iGS630S: Auto picked the in-memory writer with 2 threads and a heap of up to 80% of the machine's 9.7 GB.*
+   *Regenerating Guyana from the iGS630S: Auto picked the in-memory writer with 2 threads and a heap of up to 80% of the machine's 11.6 GB. The run took 50 seconds (top right); the 2.2 MB original became a 5.4 MB map.*
 
 5. **Check the result** (optional). Select a map in **Review** and press **View map**. The **Map viewer** tab shows the original on the left and the newest map generated from it (from the output folder) on the right. Scroll or double-click to zoom and drag to move; both maps move together. Without a generated map, only the original is shown, so you can also use it to look at a map as it is.
 
@@ -110,6 +112,17 @@ The window title shows the version you're running.
 
 Confirmed matches are saved to `maps.csv`, so the next run starts from them.
 
+### Menus
+
+| Menu | Items |
+|------|-------|
+| **File** | **Choose folder…** (Ctrl+O), **Rescan devices** (F5), **Open output folder**, **Open data folder** (where the app keeps downloads and caches), **Exit** (Ctrl+Q) |
+| **Tools** | **Refresh sources**, **Clear stored data…** |
+| **Settings** | **Output folder…**, **Retry in disk mode if memory runs out**, **Keep source listings for** 1, 7 or 30 days, **Reset to defaults…** |
+| **Help** | **Check for updates**, **Project page**, **About** (version, data folder and settings file) |
+
+**Clear stored data…** shows how much space each kind of data takes and deletes the ones you check: source listings and polygons, OpenStreetMap extracts, official maps from **Add maps…** (unchecked by default), app update downloads and temporary files. Everything there can be downloaded again; generated maps, `maps.csv` and your settings are never touched. It's unavailable while maps are being generated.
+
 ### How matching works
 
 Each original file name contains a GEOCODE (see [below](#igpsport-filename-structure)) that describes the map's area. The app decodes it and compares that area with polygons from three sources, in this order:
@@ -118,7 +131,7 @@ Each original file name contains a GEOCODE (see [below](#igpsport-filename-struc
 2. [Geofabrik](https://download.geofabrik.de/) region outlines: whole countries and large regions.
 3. OpenStreetMap administrative boundaries (found with the [Overpass API](https://overpass-api.de/), polygons from [polygons.openstreetmap.fr](https://polygons.openstreetmap.fr/)): used only when the first two don't match well, e.g. Japanese prefectures.
 
-The PBF is the smallest Geofabrik extract that covers the chosen polygon. Source listings are cached for 7 days; **Refresh sources** clears the cache.
+The PBF is the smallest Geofabrik extract that covers the chosen polygon. Source listings are cached for 7 days (**Settings → Keep source listings for**); **Refresh sources** clears the cache.
 
 ## Tag Configuration
 

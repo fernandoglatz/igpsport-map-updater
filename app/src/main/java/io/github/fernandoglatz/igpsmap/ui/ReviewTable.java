@@ -47,6 +47,11 @@ final class ReviewTable extends TreeTableView<JobRow> {
         date.setPrefWidth(95);
         date.setMinWidth(85);
         date.setMaxWidth(110);
+        TreeTableColumn<JobRow, String> size = text("Size", r -> ByteSize.format(r.isGroup() ? groupSize(r) : r.fileSize));
+        size.setStyle("-fx-alignment: CENTER-RIGHT;");
+        size.setPrefWidth(85);
+        size.setMinWidth(70);
+        size.setMaxWidth(110);
         TreeTableColumn<JobRow, String> poly = text("Polygon", r -> r.isGroup() || r.job.get().poly() == null
                 ? "" : r.job.get().poly().label());
         TreeTableColumn<JobRow, String> pbf = text("PBF extract", r -> r.isGroup() || r.job.get().pbfLabel() == null
@@ -70,7 +75,7 @@ final class ReviewTable extends TreeTableView<JobRow> {
             }
         });
 
-        getColumns().addAll(List.of(check, file, date, poly, pbf, confidence));
+        getColumns().addAll(List.of(check, file, date, size, poly, pbf, confidence));
 
         setRowFactory(tv -> {
             TreeTableRow<JobRow> row = new TreeTableRow<>();
@@ -148,6 +153,32 @@ final class ReviewTable extends TreeTableView<JobRow> {
             rootItem.getChildren().add(group);
         }
         onSelectionChanged.run();
+    }
+
+    /** Drops rows whose original file is gone (e.g. cleared official maps); returns how many. */
+    int removeMissing() {
+        List<MapJob> jobs = new ArrayList<>();
+        List<Boolean> selection = new ArrayList<>();
+        for (TreeItem<JobRow> group : rootItem.getChildren()) {
+            for (TreeItem<JobRow> child : group.getChildren()) {
+                jobs.add(child.getValue().job.get());
+                selection.add(child.getValue().selected.get());
+            }
+        }
+        List<Boolean> keep = JobRow.onDisk(jobs);
+        List<MapJob> keptJobs = new ArrayList<>();
+        List<Boolean> keptSelection = new ArrayList<>();
+        for (int i = 0; i < jobs.size(); i++) {
+            if (keep.get(i)) {
+                keptJobs.add(jobs.get(i));
+                keptSelection.add(selection.get(i));
+            }
+        }
+        int removed = jobs.size() - keptJobs.size();
+        if (removed > 0) {
+            fill(keptJobs, keptSelection);
+        }
+        return removed;
     }
 
     /** Selected jobs, in display order. */
@@ -246,6 +277,23 @@ final class ReviewTable extends TreeTableView<JobRow> {
         long count = rootItem.getChildren().stream()
                 .filter(g -> g.getValue() == group).mapToLong(g -> g.getChildren().size()).sum();
         return group.country + "  (" + count + (count == 1 ? " file)" : " files)");
+    }
+
+    /** Total size of the country's original files. */
+    private long groupSize(JobRow group) {
+        return rootItem.getChildren().stream().filter(g -> g.getValue() == group)
+                .mapToLong(g -> JobRow.totalSize(g.getChildren().stream().map(TreeItem::getValue).toList())).sum();
+    }
+
+    /** Original file size of each job's row, in {@code jobs} order; -1 when unknown. */
+    List<Long> fileSizes(List<MapJob> jobs) {
+        Map<MapJob, Long> sizes = new java.util.IdentityHashMap<>();
+        for (TreeItem<JobRow> group : rootItem.getChildren()) {
+            for (TreeItem<JobRow> child : group.getChildren()) {
+                sizes.put(child.getValue().job.get(), child.getValue().fileSize);
+            }
+        }
+        return jobs.stream().map(j -> sizes.getOrDefault(j, JobRow.fileSize(j.map().path()))).toList();
     }
 
     /** The date in the original file name, e.g. "2023-03-10". */

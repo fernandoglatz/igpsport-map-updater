@@ -61,7 +61,7 @@ final class UpdateDialog extends Dialog<UpdateDialog.Outcome> {
         getDialogPane().getButtonTypes().addAll(SKIP, LATER);
 
         Label current = new Label("You have version " + currentVersion + ". "
-                + asset.map(a -> "Update downloads " + a.name() + " (" + CatalogSelection.size(a.size()) + ")"
+                + asset.map(a -> "Update downloads " + a.name() + " (" + ByteSize.format(a.size()) + ")"
                         + afterDownload(packageType)).orElse("Download the new version from the releases page."));
         current.setWrapText(true);
         current.setMinHeight(Region.USE_PREF_SIZE);
@@ -130,8 +130,8 @@ final class UpdateDialog extends Dialog<UpdateDialog.Outcome> {
                         }
                         if (total > 0) {
                             updateProgress(done, total);
-                            updateMessage("Downloading " + asset.name() + " · " + CatalogSelection.size(done)
-                                    + " of " + CatalogSelection.size(total));
+                            updateMessage("Downloading " + asset.name() + " · " + ByteSize.format(done)
+                                    + " of " + ByteSize.format(total));
                         }
                     });
                     if (token.isCancelled()) {

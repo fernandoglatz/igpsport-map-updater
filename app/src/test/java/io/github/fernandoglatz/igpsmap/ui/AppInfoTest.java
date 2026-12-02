@@ -15,6 +15,16 @@ class AppInfoTest {
     }
 
     @Test
+    void aboutNamesTheVersionTheFoldersAndTheProjectPage() {
+        String about = AppInfo.about(Optional.of(new Version(1, 2, 0)), java.nio.file.Path.of("/data"),
+                java.nio.file.Path.of("/cfg/settings.properties"));
+        assertEquals(true, about.startsWith("Version 1.2.0\n"));
+        assertEquals(true, about.contains("Data folder: " + java.nio.file.Path.of("/data")));
+        assertEquals(true, about.contains("Settings: " + java.nio.file.Path.of("/cfg/settings.properties")));
+        assertEquals(true, about.contains(AppInfo.PROJECT_URL));
+    }
+
+    @Test
     void footerShowsTheVersionOrThatItRunsFromSource() {
         assertEquals("Version 1.2.0", AppInfo.versionLabel(Optional.of(new Version(1, 2, 0))));
         assertEquals("Development build", AppInfo.versionLabel(Optional.empty()));

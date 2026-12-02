@@ -60,12 +60,4 @@ class CatalogSelectionTest {
         assertEquals(Optional.empty(), CatalogSelection.preselect(List.of(), null));
         assertEquals(Optional.empty(), CatalogSelection.preselect(List.of(), "UNKNOWN"));
     }
-
-    @Test
-    void formatsPackageSizes() {
-        assertEquals("31 KB", CatalogSelection.size(31_310));
-        assertEquals("34.0 MB", CatalogSelection.size(34_000_000));
-        assertEquals("1.20 GB", CatalogSelection.size(1_200_000_000));
-        assertEquals("", CatalogSelection.size(0));
-    }
 }

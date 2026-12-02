@@ -35,6 +35,28 @@ class SettingsTest {
     }
 
     @Test
+    void cacheMaxAgeCanBeChanged() {
+        Settings s = Settings.defaults(paths()).withSkippedVersion("1.0.0").withCacheMaxAge(Duration.ofDays(30));
+        assertEquals(Duration.ofDays(30), s.cacheMaxAge());
+        assertEquals("1.0.0", s.skippedVersion());
+    }
+
+    @Test
+    void resetRestoresPreferencesButKeepsWhatTheAppRemembers() {
+        Settings custom = new Settings(dir.resolve("out"), 6, 12, Duration.ofDays(3), dir.resolve("backup"), false,
+                "IGS630S", "1.1.0");
+        Settings reset = custom.resetPreferences(paths());
+        assertEquals(paths().output(), reset.outputDir());
+        assertEquals(Settings.AUTO, reset.threads());
+        assertEquals(Settings.AUTO, reset.maxHeapGb());
+        assertEquals(Duration.ofDays(7), reset.cacheMaxAge());
+        assertTrue(reset.hdFallback());
+        assertEquals(dir.resolve("backup"), reset.lastSourceFolder());
+        assertEquals("IGS630S", reset.lastProduct());
+        assertEquals("1.1.0", reset.skippedVersion());
+    }
+
+    @Test
     void roundTrips() throws IOException {
         Path file = dir.resolve("cfg/settings.properties");
         Settings s = new Settings(dir.resolve("out"), 6, 12, Duration.ofDays(3), dir.resolve("backup"), true, "IGS630S");

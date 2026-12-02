@@ -4,6 +4,9 @@ import io.github.fernandoglatz.igpsmap.matching.MapJob;
 import io.github.fernandoglatz.igpsmap.pipeline.GenerationListener;
 import io.github.fernandoglatz.igpsmap.pipeline.JobResult;
 import java.util.List;
+import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.control.Button;
@@ -15,13 +18,19 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.util.Duration;
 
-/** Generation progress: current job, step, log and a final summary. */
+/** Generation progress: current job, time left, step, log and a final summary. */
 final class RunView extends VBox implements GenerationListener {
 
     private static final int MAX_LOG_LINES = 5000;
 
     private final Label overall = new Label();
+    private final Label eta = new Label();
+    private final Timeline etaTicker = new Timeline(new KeyFrame(Duration.seconds(1), e -> showEta()));
+    private RunEta runEta;
+    private List<Long> originalSizes = List.of();
+    private int finishedJobs;
     private final Label step = new Label();
     private final Label detail = new Label();
     private final DownloadMeter meter = new DownloadMeter();
@@ -51,11 +60,23 @@ final class RunView extends VBox implements GenerationListener {
         HBox buttons = new HBox(8, cancel, spacer, openOutput, back);
         VBox.setVgrow(log, Priority.ALWAYS);
         detail.getStyleClass().add("hint");
-        getChildren().addAll(overall, overallBar, step, stepBar, detail, log, new Label("Summary"), summary, buttons);
+        eta.getStyleClass().add("hint");
+        eta.setMinWidth(Region.USE_PREF_SIZE);
+        etaTicker.setCycleCount(Animation.INDEFINITE);
+        Region etaSpacer = new Region();
+        HBox.setHgrow(etaSpacer, Priority.ALWAYS);
+        HBox overallRow = new HBox(8, overall, etaSpacer, eta);
+        getChildren().addAll(overallRow, overallBar, step, stepBar, detail, log, new Label("Summary"), summary, buttons);
     }
 
-    void reset(int jobCount) {
-        total = jobCount;
+    /** {@code sizes}: original file size of each map to generate, in run order (-1 when unknown). */
+    void reset(List<Long> sizes) {
+        total = sizes.size();
+        originalSizes = List.copyOf(sizes);
+        runEta = new RunEta(sizes, System.nanoTime());
+        finishedJobs = 0;
+        showEta();
+        etaTicker.playFromStart();
         logLines = 0;
         log.clear();
         summary.getItems().clear();
@@ -77,19 +98,24 @@ final class RunView extends VBox implements GenerationListener {
         detail.setText("");
         overallBar.setProgress(1);
         stepBar.setProgress(1);
+        stopEta();
         cancel.setDisable(true);
         back.setDisable(false);
     }
 
     void failed(Throwable error) {
         overall.setText("Generation stopped: " + error.getMessage());
+        stopEta();
         cancel.setDisable(true);
         back.setDisable(false);
     }
 
     @Override
     public void onJobStart(int index, int count, MapJob job) {
+        long now = System.nanoTime();
         Platform.runLater(() -> {
+            runEta.jobStarted(index - 1, now);
+            showEta();
             overall.setText("Map " + index + " of " + count + ": " + job.map().path().getFileName());
             overallBar.setProgress((index - 1.0) / Math.max(1, total));
         });
@@ -138,17 +164,45 @@ final class RunView extends VBox implements GenerationListener {
 
     @Override
     public void onJobDone(JobResult result) {
+        long now = System.nanoTime();
         Platform.runLater(() -> {
-            String icon = switch (result.status()) {
-                case SUCCESS -> result.warning() != null ? "⚠" : "✔";
-                case FAILED -> "✕";
-                case SKIPPED -> "–";
-                case CANCELLED -> "■";
-            };
-            summary.getItems().add(icon + " " + result.job().map().path().getFileName() + " — " + result.message()
-                    + (result.warning() != null ? " ⚠ " + result.warning() : ""));
+            // Results arrive in run order, one per job, so the count is the job's index.
+            int index = finishedJobs++;
+            runEta.jobFinished(index, now, result.status() == JobResult.Status.SUCCESS);
+            showEta();
+            long originalSize = index < originalSizes.size() ? originalSizes.get(index) : -1;
+            long outputSize = result.output() == null ? -1 : JobRow.fileSize(result.output());
+            summary.getItems().add(summaryLine(result, originalSize, outputSize));
             appendLog("[" + result.status() + "] " + result.message());
         });
+    }
+
+    /** "✔ BR0100….map — Generated BR0100….map (3.7 MB → 34.0 MB)"; sizes are -1 when unknown. */
+    static String summaryLine(JobResult result, long originalSize, long outputSize) {
+        String icon = switch (result.status()) {
+            case SUCCESS -> result.warning() != null ? "⚠" : "✔";
+            case FAILED -> "✕";
+            case SKIPPED -> "–";
+            case CANCELLED -> "■";
+        };
+        String after = result.status() == JobResult.Status.SUCCESS ? ByteSize.format(outputSize) : "";
+        String before = ByteSize.format(originalSize);
+        String sizes = after.isEmpty() ? "" : " (" + (before.isEmpty() ? "" : before + " → ") + after + ")";
+        return icon + " " + result.job().map().path().getFileName() + " — " + result.message() + sizes
+                + (result.warning() != null ? " ⚠ " + result.warning() : "");
+    }
+
+    private void showEta() {
+        if (runEta != null) {
+            eta.setText(runEta.text(System.nanoTime()));
+        }
+    }
+
+    private void stopEta() {
+        etaTicker.stop();
+        if (runEta != null) {
+            eta.setText("Total time " + RunEta.duration(runEta.elapsedNanos(System.nanoTime())));
+        }
     }
 
     private void appendLog(String line) {

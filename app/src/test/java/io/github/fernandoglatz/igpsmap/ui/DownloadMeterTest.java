@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 
 class DownloadMeterTest {
 
-    private static final long MB = 1024 * 1024;
+    private static final long MB = 1_000_000;
     private static final long SECOND = 1_000_000_000L;
 
     @Test
@@ -44,5 +44,12 @@ class DownloadMeterTest {
         meter.update(100 * MB, 100 * MB, 10 * SECOND);
         // Next file starts at 0 again: speed restarts and is hidden for the first second.
         assertEquals("0.5 MB of 1.0 MB (50%)", meter.update(MB / 2, MB, 10 * SECOND + SECOND / 2));
+    }
+
+    @Test
+    void usesTheDecimalUnitsOfTheDownloadEstimate() {
+        // 15,600,000 bytes reads "15.6 MB" in the footer estimate, so the meter must say the same.
+        assertEquals("0.0 MB of 15.6 MB (0%)", new DownloadMeter().update(0, 15_600_000, 0));
+        assertEquals(ByteSize.format(15_600_000), "15.6 MB");
     }
 }

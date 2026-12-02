@@ -6,6 +6,7 @@ import io.github.fernandoglatz.igpsmap.catalog.OfficialMapDownloader;
 import io.github.fernandoglatz.igpsmap.catalog.Product;
 import io.github.fernandoglatz.igpsmap.config.AppPaths;
 import io.github.fernandoglatz.igpsmap.config.Settings;
+import io.github.fernandoglatz.igpsmap.config.StoredData;
 import io.github.fernandoglatz.igpsmap.config.SystemMemory;
 import io.github.fernandoglatz.igpsmap.device.DetectedMap;
 import io.github.fernandoglatz.igpsmap.device.DetectedSource;
@@ -20,6 +21,7 @@ import io.github.fernandoglatz.igpsmap.net.DiskCache;
 import io.github.fernandoglatz.igpsmap.net.HttpFetcher;
 import io.github.fernandoglatz.igpsmap.net.ProgressListener;
 import io.github.fernandoglatz.igpsmap.pipeline.CancelToken;
+import io.github.fernandoglatz.igpsmap.pipeline.DownloadEstimate;
 import io.github.fernandoglatz.igpsmap.pipeline.GenerationListener;
 import io.github.fernandoglatz.igpsmap.pipeline.GenerationService;
 import io.github.fernandoglatz.igpsmap.pipeline.JobResult;
@@ -58,6 +60,8 @@ public final class AppController {
     private static final int CRAWL_DEPTH = 3;
     private static final int CRAWL_CONCURRENCY = 4;
     private static final java.time.Duration OVERPASS_TIMEOUT = java.time.Duration.ofMinutes(4);
+    /** Geofabrik updates extracts daily; an hour-old answer is good enough for an estimate. */
+    private static final java.time.Duration HEAD_MAX_AGE = java.time.Duration.ofHours(1);
 
     private final AppPaths paths;
     private final DeviceScanner scanner;
@@ -68,6 +72,11 @@ public final class AppController {
     private volatile GeofabrikIndex index;
     private final Map<String, CountryPolygons> polygonsByCountry = new ConcurrentHashMap<>();
     private final Map<String, CountryPolygons> boundariesByCountry = new ConcurrentHashMap<>();
+    private final Map<java.net.URI, RemoteAnswer> remoteFiles = new ConcurrentHashMap<>();
+
+    /** A successful HEAD answer and when it was received. */
+    private record RemoteAnswer(HttpFetcher.RemoteFile file, java.time.Instant at) {
+    }
 
     /** Crawl result per country: candidates, or the error that prevented the crawl. */
     private record CountryPolygons(List<PolyCandidate> candidates, IOException error) {
@@ -205,13 +214,46 @@ public final class AppController {
 
     /** A newer release than the running version (and not skipped), or empty; empty also when run from source. */
     public Optional<ReleaseInfo> checkForUpdate() throws IOException {
+        return checkForUpdate(settings.skippedVersion());
+    }
+
+    /** Help > Check for updates: like {@link #checkForUpdate()}, but a skipped version counts too. */
+    public Optional<ReleaseInfo> checkForUpdateNow() throws IOException {
+        return checkForUpdate(null);
+    }
+
+    private Optional<ReleaseInfo> checkForUpdate(String skippedVersion) throws IOException {
         Optional<Version> current = Version.current();
         if (current.isEmpty()) {
             return Optional.empty();
         }
         cleanUpdates();
         Optional<ReleaseInfo> latest = new UpdateChecker(fetcher, UpdateChecker.DEFAULT_API).latest();
-        return latest.flatMap(r -> UpdateChecker.newer(r, current.get(), settings.skippedVersion()));
+        return latest.flatMap(r -> UpdateChecker.newer(r, current.get(), skippedVersion));
+    }
+
+    /** Size of each kind of data the app stores and can download again. */
+    public List<StoredData.Entry> storedData() {
+        return StoredData.scan(paths);
+    }
+
+    /** Deletes the chosen kinds of stored data; in-memory copies of cleared sources are forgotten too. */
+    public StoredData.Cleared clearStoredData(
+            Set<StoredData.Kind> kinds) {
+        if (kinds.contains(StoredData.Kind.SOURCES)) {
+            forgetSources();
+        }
+        if (kinds.contains(StoredData.Kind.EXTRACTS)) {
+            remoteFiles.clear();
+        }
+        return StoredData.clear(paths, kinds);
+    }
+
+    private void forgetSources() {
+        index = null;
+        polygonsByCountry.clear();
+        boundariesByCountry.clear();
+        remoteFiles.clear();
     }
 
     /** The release file matching this installation, or empty when it must be downloaded by hand. */
@@ -235,12 +277,29 @@ public final class AppController {
                 UpdateInstaller.Environment.current(paths.root()));
     }
 
+    /**
+     * How much generating {@code jobs} will download (PBF extracts not yet downloaded or outdated).
+     * Server answers are reused for an hour; failed requests are retried next time.
+     */
+    public DownloadEstimate estimateDownload(List<MapJob> jobs) {
+        return DownloadEstimate.of(jobs, paths.download(), this::remoteFile);
+    }
+
+    private Optional<HttpFetcher.RemoteFile> remoteFile(java.net.URI url) {
+        java.time.Instant now = java.time.Instant.now();
+        RemoteAnswer known = remoteFiles.get(url);
+        if (known != null && known.at().plus(HEAD_MAX_AGE).isAfter(now)) {
+            return Optional.of(known.file());
+        }
+        Optional<HttpFetcher.RemoteFile> answer = fetcher.head(url);
+        answer.ifPresent(file -> remoteFiles.put(url, new RemoteAnswer(file, now)));
+        return answer;
+    }
+
     /** Forgets cached sources so the next match fetches fresh listings and polygons. */
     public void refreshSources() throws IOException {
         cache().clear();
-        index = null;
-        polygonsByCountry.clear();
-        boundariesByCountry.clear();
+        forgetSources();
     }
 
     /** Saves confirmed rows that have a downloadable polygon to maps.csv. */

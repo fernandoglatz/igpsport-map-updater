@@ -8,7 +8,8 @@ import java.util.Locale;
  */
 final class DownloadMeter {
 
-    private static final double MB = 1024.0 * 1024.0;
+    /** Decimal megabytes, like the download estimate and the catalog sizes. */
+    private static final double MB = 1_000_000.0;
     private static final long SECOND_NANOS = 1_000_000_000L;
 
     private long startNanos;

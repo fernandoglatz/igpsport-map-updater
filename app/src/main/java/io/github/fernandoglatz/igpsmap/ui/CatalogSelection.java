@@ -39,19 +39,6 @@ final class CatalogSelection {
         return Product.fromName(lastProduct);
     }
 
-    static String size(long bytes) {
-        if (bytes <= 0) {
-            return "";
-        }
-        if (bytes < 1_000_000) {
-            return Math.max(1, Math.round(bytes / 1000.0)) + " KB";
-        }
-        if (bytes < 1_000_000_000) {
-            return String.format(Locale.ROOT, "%.1f MB", bytes / 1e6);
-        }
-        return String.format(Locale.ROOT, "%.2f GB", bytes / 1e9);
-    }
-
     private static String fold(String text) {
         return Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
     }

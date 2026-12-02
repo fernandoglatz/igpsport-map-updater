@@ -223,7 +223,7 @@ final class AddMapsDialog extends Dialog<AddMapsDialog.Outcome> {
         int n = checked.size();
         if (product.getValue() != null && !catalog.isEmpty()) {
             summary.setText(n == 0 ? "Check the regions to add."
-                    : n + (n == 1 ? " map" : " maps") + " selected · " + CatalogSelection.size(bytes) + " in packages");
+                    : n + (n == 1 ? " map" : " maps") + " selected · " + ByteSize.format(bytes) + " in packages");
         }
         getDialogPane().lookupButton(ADD).setDisable(n == 0 || (download != null && download.isRunning()));
     }
@@ -254,8 +254,8 @@ final class AddMapsDialog extends Dialog<AddMapsDialog.Outcome> {
                             }
                             if (total > 0) {
                                 updateProgress(done, total);
-                                updateMessage("Downloading " + label + " · " + CatalogSelection.size(done)
-                                        + " of " + CatalogSelection.size(total));
+                                updateMessage("Downloading " + label + " · " + ByteSize.format(done)
+                                        + " of " + ByteSize.format(total));
                             }
                         });
                         if (token.isCancelled()) {
@@ -333,7 +333,7 @@ final class AddMapsDialog extends Dialog<AddMapsDialog.Outcome> {
     }
 
     private static String label(CatalogNode node, Collection<DetectedMap> inList) {
-        String size = CatalogSelection.size(node.size());
+        String size = ByteSize.format(node.size());
         String text = node.name() + (node.downloadable() && !size.isEmpty() ? "   " + size : "");
         return node.downloadable() && CatalogSelection.inList(node, inList) ? text + "   (in list)" : text;
     }

@@ -27,7 +27,11 @@ import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextArea;
@@ -63,6 +67,11 @@ public final class MainApp extends Application {
     private final ComboBox<Integer> heap = autoCombo(2, 64, " GB");
     private final CheckBox hdFallback = new CheckBox("Retry in disk mode if memory runs out");
     private final Button generate = new Button("Generate");
+    private final Label downloadSize = new Label();
+    private final javafx.animation.PauseTransition downloadDebounce =
+            new javafx.animation.PauseTransition(javafx.util.Duration.millis(400));
+    /** Increments per estimate request so results of superseded requests are ignored. */
+    private int downloadRequest;
     private final Button edit = new Button("Edit match…");
     private final Button viewMap = new Button("View map");
     private final StackPane center = new StackPane();
@@ -101,6 +110,7 @@ public final class MainApp extends Application {
         table.setEditor(job -> new EditJobDialog(stage, job).showAndWait().orElse(job));
         table.setOnSelectionChanged(() -> {
             updateGenerateButton();
+            updateDownloadSize();
             coverage.setModel(CoverageModel.of(table.allJobs(), table.selectedJobs()));
         });
         runView.cancel.setOnAction(e -> {
@@ -112,7 +122,9 @@ public final class MainApp extends Application {
         runView.back.setOnAction(e -> showReview());
         runView.openOutput.setOnAction(e -> openFolder(PathText.parse(outputDir.getText(), PathText.home())));
 
-        Scene scene = new Scene(center, 1100, 700);
+        BorderPane root = new BorderPane(center);
+        root.setTop(menuBar());
+        Scene scene = new Scene(root, 1100, 726);
         scene.getStylesheets().add(MainApp.class.getResource("/ui/app.css").toExternalForm());
         stage.setTitle(AppInfo.windowTitle(Version.current()));
         stage.getIcons().setAll(AppIcon.images());
@@ -286,15 +298,7 @@ public final class MainApp extends Application {
         Button rescan = new Button("⟳ Rescan");
         rescan.setOnAction(e -> detectDevices());
         Button refresh = new Button("Refresh sources");
-        refresh.setOnAction(e -> run("Clearing cached sources…", () -> {
-            controller.refreshSources();
-            return null;
-        }, ignored -> {
-            DetectedSource source = sources.getValue();
-            if (source != null) {
-                matchMaps(source.maps());
-            }
-        }));
+        refresh.setOnAction(e -> refreshSources());
         HBox.setHgrow(sources, Priority.ALWAYS);
         sources.setMinWidth(200);
         HBox row = new HBox(8, new Label("Source:"), sources, choose, rescan, refresh);
@@ -353,14 +357,7 @@ public final class MainApp extends Application {
 
     private VBox footer() {
         Button browse = new Button("…");
-        browse.setOnAction(e -> {
-            DirectoryChooser chooser = new DirectoryChooser();
-            chooser.setTitle("Output folder");
-            File dir = chooser.showDialog(stage);
-            if (dir != null) {
-                outputDir.setText(PathText.display(dir.toPath(), PathText.home()));
-            }
-        });
+        browse.setOnAction(e -> chooseOutputFolder());
         threads.setMinWidth(Region.USE_PREF_SIZE);
         heap.setMinWidth(Region.USE_PREF_SIZE);
         hdFallback.setMinWidth(Region.USE_PREF_SIZE);
@@ -373,6 +370,8 @@ public final class MainApp extends Application {
         outputDir.setMinWidth(150);
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.SOMETIMES);
+        downloadSize.getStyleClass().add("hint");
+        downloadDebounce.setOnFinished(e -> estimateDownload());
         HBox row = new HBox(8, new Label("Output:"), outputDir, browse, new Label("Threads"), threads,
                 new Label("Max memory"), heap, hdFallback, spacer, generate);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -387,7 +386,9 @@ public final class MainApp extends Application {
         version.setMinWidth(Region.USE_PREF_SIZE);
         HBox.setHgrow(hint, Priority.ALWAYS);
         hint.setMaxWidth(Double.MAX_VALUE);
-        HBox hintRow = new HBox(12, hint, version);
+        // In the hint row, where the hint gives way to it; in the row above it would widen the window.
+        downloadSize.setMinWidth(Region.USE_PREF_SIZE);
+        HBox hintRow = new HBox(12, hint, downloadSize, version);
         hintRow.setAlignment(Pos.CENTER_LEFT);
         VBox box = new VBox(6, row, hintRow);
         box.setPadding(new Insets(8, 12, 10, 12));
@@ -433,6 +434,207 @@ public final class MainApp extends Application {
                 alert.show();
             }
         });
+    }
+
+    /** File, Tools, Settings and Help menus. */
+    private javafx.scene.control.MenuBar menuBar() {
+        javafx.beans.property.BooleanProperty generating = runView.visibleProperty();
+
+        MenuItem chooseSource = item("Choose folder…", "Shortcut+O", this::chooseFolder);
+        MenuItem rescan = item("Rescan devices", "F5", this::detectDevices);
+        chooseSource.disableProperty().bind(generating);
+        rescan.disableProperty().bind(generating);
+        Menu file = new Menu("File", null, chooseSource, rescan, new SeparatorMenuItem(),
+                item("Open output folder", null, () -> openFolder(outputFolder())),
+                item("Open data folder", null, this::openDataFolder),
+                new SeparatorMenuItem(),
+                item("Exit", "Shortcut+Q", stage::close));
+
+        MenuItem refresh = item("Refresh sources", null, this::refreshSources);
+        refresh.disableProperty().bind(generating);
+        MenuItem clear = item("Clear stored data…", null, this::clearStoredData);
+        clear.disableProperty().bind(generating.or(busy.visibleProperty()));
+        Menu tools = new Menu("Tools", null, refresh, clear);
+
+        javafx.scene.control.CheckMenuItem retry = new javafx.scene.control.CheckMenuItem(hdFallback.getText());
+        retry.selectedProperty().bindBidirectional(hdFallback.selectedProperty());
+        Menu cacheAge = new Menu("Keep source listings for");
+        fillCacheAgeMenu(cacheAge);
+        Menu settingsMenu = new Menu("Settings", null, item("Output folder…", null, this::chooseOutputFolder), retry,
+                cacheAge, new SeparatorMenuItem(), item("Reset to defaults…", null, () -> resetSettings(cacheAge)));
+
+        Menu help = new Menu("Help", null, item("Check for updates", null, this::checkForUpdateNow),
+                item("Project page", null, () -> getHostServices().showDocument(AppInfo.PROJECT_URL)),
+                new SeparatorMenuItem(),
+                item("About " + AppInfo.NAME, null, this::showAbout));
+
+        return new javafx.scene.control.MenuBar(file, tools, settingsMenu, help);
+    }
+
+    private static MenuItem item(String text, String accelerator, Runnable action) {
+        MenuItem item = new MenuItem(text);
+        if (accelerator != null) {
+            item.setAccelerator(javafx.scene.input.KeyCombination.keyCombination(accelerator));
+        }
+        item.setOnAction(e -> action.run());
+        return item;
+    }
+
+    private void fillCacheAgeMenu(Menu menu) {
+        javafx.scene.control.ToggleGroup group = new javafx.scene.control.ToggleGroup();
+        long current = controller.settings().cacheMaxAge().toDays();
+        menu.getItems().clear();
+        for (long days : CacheAge.choices(current)) {
+            javafx.scene.control.RadioMenuItem choice = new javafx.scene.control.RadioMenuItem(CacheAge.label(days));
+            choice.setToggleGroup(group);
+            choice.setSelected(days == current);
+            choice.setOnAction(e -> controller.updateSettings(
+                    controller.settings().withCacheMaxAge(java.time.Duration.ofDays(days))));
+            menu.getItems().add(choice);
+        }
+    }
+
+    private void resetSettings(Menu cacheAge) {
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                "Output folder, threads, max memory, disk-mode retry and how long source listings are kept go back "
+                        + "to their defaults.", ButtonType.OK, ButtonType.CANCEL);
+        confirm.initOwner(stage);
+        confirm.setHeaderText("Reset settings to defaults?");
+        if (confirm.showAndWait().filter(ButtonType.OK::equals).isEmpty()) {
+            return;
+        }
+        Settings reset = controller.settings().resetPreferences(controller.paths());
+        controller.updateSettings(reset);
+        outputDir.setText(PathText.display(reset.outputDir(), PathText.home()));
+        selectAutoValue(threads, reset.threads());
+        selectAutoValue(heap, reset.maxHeapGb());
+        hdFallback.setSelected(reset.hdFallback());
+        fillCacheAgeMenu(cacheAge);
+        status.setText("Settings reset to defaults.");
+    }
+
+    private Path outputFolder() {
+        try {
+            return PathText.parse(outputDir.getText(), PathText.home()).toAbsolutePath();
+        } catch (java.nio.file.InvalidPathException e) {
+            return controller.settings().outputDir();
+        }
+    }
+
+    private void openDataFolder() {
+        Path root = controller.paths().root();
+        try {
+            Files.createDirectories(root);
+        } catch (java.io.IOException e) {
+            // openFolder reports the problem
+        }
+        openFolder(root);
+    }
+
+    private void chooseOutputFolder() {
+        DirectoryChooser chooser = new DirectoryChooser();
+        chooser.setTitle("Output folder");
+        Path current = outputFolder();
+        if (Files.isDirectory(current)) {
+            chooser.setInitialDirectory(current.toFile());
+        }
+        File dir = chooser.showDialog(stage);
+        if (dir != null) {
+            outputDir.setText(PathText.display(dir.toPath(), PathText.home()));
+        }
+    }
+
+    private void refreshSources() {
+        run("Clearing cached sources…", () -> {
+            controller.refreshSources();
+            return null;
+        }, ignored -> rematch());
+    }
+
+    private void rematch() {
+        DetectedSource source = sources.getValue();
+        if (source != null) {
+            matchMaps(source.maps());
+        }
+    }
+
+    /** Measures the stored data, lets the user pick what to delete, deletes it and updates the list. */
+    private void clearStoredData() {
+        String before = status.getText();
+        run("Measuring stored data…", controller::storedData, entries ->
+                new StoredDataDialog(stage, entries).showAndWait().filter(kinds -> !kinds.isEmpty()).ifPresentOrElse(
+                        kinds -> run("Clearing stored data…", () -> controller.clearStoredData(kinds),
+                                cleared -> afterClear(kinds, cleared)),
+                        () -> status.setText(before)));
+    }
+
+    private void afterClear(java.util.Set<io.github.fernandoglatz.igpsmap.config.StoredData.Kind> kinds,
+                            io.github.fernandoglatz.igpsmap.config.StoredData.Cleared cleared) {
+        String freed = cleared.bytes() > 0 ? ByteSize.format(cleared.bytes()) : "nothing";
+        status.setText("Cleared stored data: freed " + freed + ".");
+        if (kinds.contains(io.github.fernandoglatz.igpsmap.config.StoredData.Kind.OFFICIAL_MAPS)) {
+            int removed = table.removeMissing();
+            if (removed > 0) {
+                status.setText(status.getText() + " " + removed + (removed == 1 ? " official map" : " official maps")
+                        + " left the list.");
+            }
+        }
+        updateDownloadSize();
+        if (!cleared.failed().isEmpty()) {
+            Alert alert = new Alert(Alert.AlertType.WARNING, cleared.failed().stream().limit(20)
+                    .map(Path::toString).collect(java.util.stream.Collectors.joining("\n")));
+            alert.initOwner(stage);
+            alert.setHeaderText(cleared.failed().size() + (cleared.failed().size() == 1 ? " file" : " files")
+                    + " could not be deleted (maybe in use)");
+            alert.setResizable(true);
+            alert.show();
+        }
+    }
+
+    /** Help > Check for updates: asks GitHub now and says so when there's nothing new. */
+    private void checkForUpdateNow() {
+        if (Version.current().isEmpty()) {
+            info("Check for updates", "This is a development build",
+                    "Updates are checked only in installed releases. Download one from " + AppInfo.PROJECT_URL + ".");
+            return;
+        }
+        String before = status.getText();
+        run("Checking for updates…", controller::checkForUpdateNow, release -> {
+            status.setText(before);
+            if (release.isPresent()) {
+                showUpdateBanner(release.get());
+                openUpdate(release.get());
+            } else {
+                info("Check for updates", "You have the latest version",
+                        AppInfo.versionLabel(Version.current()) + " is the newest release.");
+            }
+        });
+    }
+
+    private void showAbout() {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION,
+                AppInfo.about(Version.current(), controller.paths().root(), controller.paths().settingsFile()));
+        alert.initOwner(stage);
+        alert.setTitle("About");
+        alert.setHeaderText(AppInfo.NAME);
+        List<javafx.scene.image.Image> icons = AppIcon.images();
+        if (!icons.isEmpty()) {
+            javafx.scene.image.ImageView icon = new javafx.scene.image.ImageView(icons.get(icons.size() - 1));
+            icon.setFitWidth(64);
+            icon.setPreserveRatio(true);
+            icon.setSmooth(true);
+            alert.setGraphic(icon);
+        }
+        alert.setResizable(true);
+        alert.show();
+    }
+
+    private void info(String title, String header, String text) {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION, text);
+        alert.initOwner(stage);
+        alert.setTitle(title);
+        alert.setHeaderText(header);
+        alert.show();
     }
 
     private void chooseFolder() {
@@ -610,7 +812,7 @@ public final class MainApp extends Application {
         controller.updateSettings(settings);
         cancelToken = new CancelToken();
         CancelToken token = cancelToken;
-        runView.reset(selected.size());
+        runView.reset(table.fileSizes(selected));
         reviewPane.setVisible(false);
         runView.setVisible(true);
 
@@ -641,6 +843,47 @@ public final class MainApp extends Application {
     private void showReview() {
         runView.setVisible(false);
         reviewPane.setVisible(true);
+        updateDownloadSize(); // extracts downloaded by the run no longer count
+    }
+
+    /** Re-estimates the download shortly after the selection settles. */
+    private void updateDownloadSize() {
+        downloadRequest++;
+        if (table.selectedJobs().isEmpty()) {
+            downloadDebounce.stop();
+            downloadSize.setText("");
+            downloadSize.setTooltip(null);
+            return;
+        }
+        downloadSize.setText("Download: checking…");
+        downloadSize.setTooltip(null);
+        downloadDebounce.playFromStart();
+    }
+
+    private void estimateDownload() {
+        int request = downloadRequest;
+        List<MapJob> selected = table.selectedJobs();
+        Task<io.github.fernandoglatz.igpsmap.pipeline.DownloadEstimate> task = new Task<>() {
+            @Override
+            protected io.github.fernandoglatz.igpsmap.pipeline.DownloadEstimate call() {
+                return controller.estimateDownload(selected);
+            }
+        };
+        task.setOnSucceeded(e -> {
+            if (request == downloadRequest) {
+                downloadSize.setText(DownloadSummary.label(task.getValue()));
+                downloadSize.setTooltip(new javafx.scene.control.Tooltip(DownloadSummary.tooltip(task.getValue())));
+            }
+        });
+        task.setOnFailed(e -> {
+            if (request == downloadRequest) {
+                downloadSize.setText("");
+                downloadSize.setTooltip(null);
+            }
+        });
+        Thread thread = new Thread(task, "download-estimate");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private void updateGenerateButton() {

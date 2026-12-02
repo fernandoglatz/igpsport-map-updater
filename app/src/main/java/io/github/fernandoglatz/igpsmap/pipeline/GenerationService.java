@@ -155,8 +155,7 @@ public final class GenerationService {
     }
 
     private Path ensurePbf(URI url, GenerationListener listener, CancelToken cancel) throws IOException {
-        // PBFs are stored flat: download/<file name>.
-        Path target = paths.download().resolve(downloadPath(paths.download(), url).getFileName());
+        Path target = pbfTarget(paths.download(), url);
         listener.onLog("Checking for newer data: " + target.getFileName());
         Optional<Instant> remote = fetcher.lastModified(url);
         if (Files.exists(target)) {
@@ -240,6 +239,11 @@ public final class GenerationService {
         if (cancel.isCancelled()) {
             throw new CancellationException();
         }
+    }
+
+    /** Where the PBF of {@code url} is kept; PBFs are stored flat: download/<file name>. */
+    static Path pbfTarget(Path downloadDir, URI url) {
+        return downloadDir.resolve(downloadPath(downloadDir, url).getFileName());
     }
 
     /**

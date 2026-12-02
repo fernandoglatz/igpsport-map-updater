@@ -219,6 +219,48 @@ class HttpFetcherTest {
     }
 
     @Test
+    void headReadsSizeAndLastModified() {
+        Instant when = Instant.parse("2026-11-01T10:00:00Z");
+        server.handle("/big.pbf", ex -> {
+            ex.getResponseHeaders().add("Last-Modified",
+                    DateTimeFormatter.RFC_1123_DATE_TIME.format(when.atOffset(ZoneOffset.UTC)));
+            ex.getResponseHeaders().add("Content-Length", "123456789");
+            StubServer.send(ex, 200, new byte[0]);
+        });
+        HttpFetcher.RemoteFile info = fetcher.head(server.uri("/big.pbf")).orElseThrow();
+        assertEquals(123_456_789L, info.size());
+        assertEquals(when, info.lastModified());
+        assertEquals("HEAD", server.requests.get(0).method());
+    }
+
+    @Test
+    void headWithoutHeadersHasUnknownSizeAndDate() {
+        server.handle("/plain", ex -> StubServer.send(ex, 200, new byte[0]));
+        HttpFetcher.RemoteFile info = fetcher.head(server.uri("/plain")).orElseThrow();
+        assertEquals(-1, info.size());
+        assertEquals(null, info.lastModified());
+    }
+
+    @Test
+    void headKeepsTheSizeWhenTheDateIsUnreadable() {
+        server.handle("/odd", ex -> {
+            ex.getResponseHeaders().add("Last-Modified", "yesterday");
+            ex.getResponseHeaders().add("Content-Length", "42");
+            StubServer.send(ex, 200, new byte[0]);
+        });
+        HttpFetcher.RemoteFile info = fetcher.head(server.uri("/odd")).orElseThrow();
+        assertEquals(42, info.size());
+        assertEquals(null, info.lastModified());
+        assertTrue(fetcher.lastModified(server.uri("/odd")).isEmpty());
+    }
+
+    @Test
+    void headEmptyOnError() {
+        server.handle("/err", ex -> StubServer.send(ex, 404, new byte[0]));
+        assertTrue(fetcher.head(server.uri("/err")).isEmpty());
+    }
+
+    @Test
     void readRangeReturnsTheSuffixAndTheTotalSize() throws IOException {
         server.handle("/z", ex -> StubServer.sendRange(ex, BODY));
         HttpFetcher.RangeResult r = fetcher.readRange(server.uri("/z"), "-100");
