@@ -13,7 +13,7 @@ public class HttpStatusException extends IOException {
         this.status = status;
     }
 
-    private static String withoutQuery(URI uri) {
+    static String withoutQuery(URI uri) {
         String text = uri.toString();
         int q = text.indexOf('?');
         return q < 0 ? text : text.substring(0, q);
